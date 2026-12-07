@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <RootNamespace>TicTacToe</RootNamespace>
+    <AssemblyName>TicTacToe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- NuGet package: saves the leaderboard to a JSON file -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="Fonts\*.*" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Update="Form1.cs" SubType="Form" />
+    <Compile Update="Form1.Screens.cs" DependentUpon="Form1.cs" SubType="Code" />
+    <Compile Update="Form1.Layout.cs" DependentUpon="Form1.cs" SubType="Code" />
+  </ItemGroup>
+</Project>

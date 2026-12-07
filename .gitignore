@@ -1,0 +1,45 @@
+# ---- Build output ----
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ll]og/
+[Ll]ogs/
+
+# ---- Visual Studio / Rider / VS Code ----
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+*.cache
+*.pdb
+*.ilk
+*.tmp
+*.log
+
+# ---- NuGet ----
+packages/
+*.nupkg
+project.lock.json
+project.assets.json
+
+# ---- Test results ----
+TestResults/
+[Tt]est[Rr]esult*/
+
+# ---- Editor tooling (not part of the game) ----
+.github/modernize/
+
+# ---- Game data created at runtime ----
+leaderboard.json
+
+# ---- OS files ----
+Thumbs.db
+Desktop.ini
+.DS_Store
