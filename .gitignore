@@ -38,6 +38,7 @@ TestResults/
 
 # ---- Game data created at runtime ----
 leaderboard.json
+settings.json
 
 # ---- OS files ----
 Thumbs.db

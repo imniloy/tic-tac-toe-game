@@ -20,9 +20,13 @@ namespace TicTacToe
         private string streakName = "";                  // who won the last rounds in a row
         private int streakCount;
         private System.Media.SoundPlayer endSound;       // played when the result banner appears
+        private string resultText = "";                  // "Anna wins!" - shown again after a replay
+        private ColorRole resultRole = ColorRole.Text;
 
         public Form1()
         {
+            LoadSettings(); // theme and sound from settings.json (Form1.Themes.cs)
+
             Text = "Tic-Tac-Toe";
             ClientSize = new Size(900, 600);
             AutoScaleMode = AutoScaleMode.None;
@@ -31,10 +35,14 @@ namespace TicTacToe
 
             aiTimer.Interval = 650; // the AI "thinks" a little before it moves
             aiTimer.Tick += AiTimer_Tick;
+            SetupReplay();
+            SetupTurnTimer();
 
             leaderboard.Load();
             game.NewRound(GameLogic.X);
             CreateScreens();
+            UpdateSoundButton();
+            UpdateThemeButton();
             SetupResizing(); // the window can be resized / maximized (Form1.Layout.cs)
             ShowScreen(menuScreen);
         }
@@ -62,14 +70,10 @@ namespace TicTacToe
         private void SelectDifficulty(Difficulty value)
         {
             difficulty = value;
-            for (int i = 0; i < difficultyButtons.Length; i++)
-            {
-                difficultyButtons[i].Selected = i == (int)value;
-                difficultyButtons[i].Invalidate();
-            }
+            MarkChoice(difficultyButtons, (int)value);
         }
 
-        // Checks the names and starts a new match
+        // Checks the names and options and starts a new match
         private void StartMatch()
         {
             string first = txtName1.Text.Trim();
@@ -82,6 +86,17 @@ namespace TicTacToe
                 lblError.Text = "Please use two different names";
                 return;
             }
+
+            int seconds;
+            string error;
+            if (!ReadTimerChoice(out seconds, out error))
+            {
+                lblError.Text = error;
+                Sound.Play(Sound.Error);
+                return;
+            }
+            turnSeconds = seconds;
+            game.SetBoardSize(boardSize);
 
             nameX = first;
             nameO = vsAi ? "AI " + difficulty : second;
@@ -98,20 +113,30 @@ namespace TicTacToe
             draws = 0;
             streakName = "";
             streakCount = 0;
+            matchOver = false;
+            lastRoundDraw = false;
             firstSymbol = GameLogic.X;
             StartRound();
         }
 
-        // With the AI the player always starts; two players take turns
+        // With the AI the player always starts; two players take turns.
+        // After a finished match, this starts a new match.
         private void NextRound()
         {
-            if (!vsAi) firstSymbol = GameLogic.Other(firstSymbol);
             Sound.Play(Sound.NewRound);
+            if (matchOver)
+            {
+                ResetScore();
+                return;
+            }
+            bool replayDraw = lastRoundDraw && WinsNeeded > 0; // a draw in a match is played again
+            if (!vsAi && !replayDraw) firstSymbol = GameLogic.Other(firstSymbol);
             StartRound();
         }
 
         private void StartRound()
         {
+            StopReplay();
             aiTimer.Stop();
             game.NewRound(firstSymbol);
             board.ResetBoard();
@@ -128,18 +153,22 @@ namespace TicTacToe
         // A player clicked a cell
         private void Board_CellClicked(int index)
         {
-            if (game.IsOver)
+            if (replaying)
+            {
+                return; // the board only shows the replay
+            }
+            else if (game.IsOver)
             {
                 if (board.ResultReady) NextRound(); // click the result banner to continue
             }
             else if (IsAiTurn())
             {
-                ShowStatus("Wait, the AI is thinking...", Theme.OColor);
+                ShowStatus("Wait, the AI is thinking...", ColorRole.O);
             }
             else if (game.Board[index] != GameLogic.Empty)
             {
                 Sound.Play(Sound.Error);
-                ShowStatus("This cell is taken!", Theme.Gold);
+                ShowStatus("This cell is taken!", ColorRole.Gold);
             }
             else
             {
@@ -168,36 +197,44 @@ namespace TicTacToe
         private void ShowTurn()
         {
             UpdateCards();
+            RestartTurnTimer(); // runs only if it is a human's turn
             if (IsAiTurn())
             {
-                ShowStatus("AI is thinking...", Theme.OColor);
+                ShowStatus("AI is thinking...", ColorRole.O);
                 aiTimer.Start();
             }
             else
             {
                 string name = game.Turn == GameLogic.X ? nameX : nameO;
-                ShowStatus(name + ", your turn!", Theme.SymbolColor(game.Turn));
+                ShowStatus(name + ", your turn!", Theme.SymbolRole(game.Turn));
             }
         }
 
         // Counts the result and saves it to the leaderboard
         private void EndRound()
         {
+            StopTurnTimer();
+            board.ContinueText = "Click the board or press N for the next round";
             int resultX = 0; // 1 = X won, 0 = draw, -1 = X lost
-            if (game.Winner == GameLogic.Empty)
+            lastRoundDraw = game.Winner == GameLogic.Empty;
+            if (lastRoundDraw)
             {
                 draws++;
                 streakName = "";
                 streakCount = 0;
-                ShowStatus("It's a draw!", Theme.Gold);
+                resultText = "It's a draw!";
+                resultRole = ColorRole.Gold;
                 endSound = Sound.Draw;
-                board.ShowResult("IT'S A", "DRAW", "Nobody wins this round", Theme.Gold, false);
+                string drawNote = WinsNeeded > 0 ? "Draws do not count - play the round again"
+                                                 : "Nobody wins this round";
+                board.ShowResult("IT'S A", "DRAW", drawNote, Theme.Gold, false);
             }
             else
             {
                 char winner = game.Winner;
                 string name = winner == GameLogic.X ? nameX : nameO;
                 Color color = Theme.SymbolColor(winner);
+                ColorRole role = Theme.SymbolRole(winner);
                 if (winner == GameLogic.X) { winsX++; resultX = 1; }
                 else { winsO++; resultX = -1; }
 
@@ -209,11 +246,24 @@ namespace TicTacToe
                 string note = streakCount >= 2 ? streakCount + " wins in a row!"
                             : (aiWon ? "Better luck next time!" : "Well played!");
 
-                ShowStatus(name + " wins!", color);
+                resultText = name + " wins!";
+                resultRole = role;
                 endSound = aiWon ? Sound.Lose : Sound.Win;
-                board.ShowResult(aiWon ? "THE AI WINS" : "WINNER", name, note, color, !aiWon);
+                if (CheckMatchOver())
+                {
+                    // the whole match is decided
+                    int high = Math.Max(winsX, winsO), low = Math.Min(winsX, winsO);
+                    resultText = name + " wins the match!";
+                    board.ContinueText = "Click the board or press N for a new match";
+                    board.ShowResult("MATCH WINNER", name, "Won the match " + high + " - " + low, color, !aiWon);
+                }
+                else
+                {
+                    board.ShowResult(aiWon ? "THE AI WINS" : "WINNER", name, note, color, !aiWon);
+                }
             }
 
+            ShowStatus(resultText, resultRole);
             leaderboard.AddResult(nameX, resultX);
             if (!vsAi) leaderboard.AddResult(nameO, -resultX);
             UpdateCards();
@@ -235,24 +285,24 @@ namespace TicTacToe
             }
         }
 
-        // Takes back the last move. Against the AI it also takes back the AI's answer,
-        // so that it is the player's turn again.
+        // Undo and Redo are allowed only while a human is playing the round
+        private bool CanUndoNow()
+        {
+            return !game.IsOver && !IsAiTurn() && game.CanUndo;
+        }
+
+        private bool CanRedoNow()
+        {
+            return !game.IsOver && !IsAiTurn() && game.CanRedo;
+        }
+
+        // Takes back the last move. Against the AI one undo takes back
+        // the AI's move and the player's move, so it is the player's turn again.
         private void UndoMove()
         {
-            if (game.IsOver)
-            {
-                Sound.Play(Sound.Error);
-                ShowStatus("The round is over - start a new one", Theme.Muted);
-                return;
-            }
+            if (!CanUndoNow()) return;
 
-            aiTimer.Stop();
-            if (!game.Undo())
-            {
-                Sound.Play(Sound.Error);
-                ShowStatus("Nothing to undo", Theme.Muted);
-                return;
-            }
+            game.Undo();
             if (vsAi && game.Turn == GameLogic.O) game.Undo();
 
             Sound.Play(Sound.Undo);
@@ -260,17 +310,18 @@ namespace TicTacToe
             ShowTurn();
         }
 
-        private void ToggleSound()
+        // Plays again the moves that were undone (against the AI: both moves)
+        private void RedoMove()
         {
-            Sound.Enabled = !Sound.Enabled;
-            Sound.Play(Sound.Click);
-            UpdateSoundButton();
-        }
+            if (!CanRedoNow()) return;
 
-        private void UpdateSoundButton()
-        {
-            btnSound.Text = Sound.Enabled ? "Sound: On" : "Sound: Off";
-            btnSound.Invalidate();
+            game.Redo();
+            if (vsAi && game.Turn == GameLogic.O && game.CanRedo) game.Redo();
+
+            Sound.Play(Sound.Undo);
+            board.Animate();
+            if (game.IsOver) EndRound();
+            else ShowTurn();
         }
 
         // ---------- Keyboard ----------
@@ -291,7 +342,7 @@ namespace TicTacToe
             int cell = KeyToCell(key);
             if (cell >= 0)
             {
-                if (!game.IsOver) Board_CellClicked(cell);
+                if (!game.IsOver && game.Size == 3) Board_CellClicked(cell); // number keys only on 3x3
                 return true;
             }
             switch (key)
@@ -303,6 +354,10 @@ namespace TicTacToe
                 case Keys.Control | Keys.Z:
                     UndoMove();
                     return true;
+                case Keys.R:
+                case Keys.Control | Keys.Y:
+                    RedoMove();
+                    return true;
                 case Keys.N:
                     NextRound();
                     return true;
@@ -312,6 +367,12 @@ namespace TicTacToe
                     return true;
                 case Keys.M:
                     ToggleSound();
+                    return true;
+                case Keys.P:
+                    ToggleReplay();
+                    return true;
+                case Keys.T:
+                    NextTheme();
                     return true;
                 case Keys.Escape:
                     BackToMenu();
@@ -335,7 +396,9 @@ namespace TicTacToe
 
         private void BackToMenu()
         {
+            StopReplay();
             aiTimer.Stop();
+            StopTurnTimer();
             ShowScreen(menuScreen);
         }
 
@@ -353,15 +416,22 @@ namespace TicTacToe
             cardO.Invalidate();
 
             lblDraws.Text = "Draws: " + draws;
+            lblMatch.Text = MatchDescription();
+            btnRound.Text = matchOver ? "New match" : "New round";
             board.CanPlay = !game.IsOver && !IsAiTurn();
-            btnRound.Selected = game.IsOver; // highlight the button when the round ends
+            btnRound.Selected = game.IsOver && !replaying; // highlight the button when the round ends
             btnRound.Invalidate();
+            btnHint.Enabled = !game.IsOver && !IsAiTurn();
+            btnUndo.Enabled = CanUndoNow();
+            btnRedo.Enabled = CanRedoNow();
+            btnReplay.Enabled = CanReplay();
         }
 
-        private void ShowStatus(string text, Color color)
+        private void ShowStatus(string text, ColorRole role)
         {
             lblStatus.Text = text;
-            lblStatus.ForeColor = color;
+            lblStatus.Tag = role; // remembered, so a new theme can color it again
+            lblStatus.ForeColor = Theme.Get(role);
         }
     }
 }

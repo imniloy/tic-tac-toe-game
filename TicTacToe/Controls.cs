@@ -21,7 +21,7 @@ namespace TicTacToe
     // Button with round corners
     public class NeonButton : Button
     {
-        public Color Accent = Theme.XColor;
+        public ColorRole Accent = ColorRole.X; // a role, so the button follows the theme
         public bool Selected; // true = filled with the accent color
         private bool hover;
 
@@ -46,6 +46,14 @@ namespace TicTacToe
             Invalidate();
         }
 
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            if (!Enabled) hover = false;
+            Invalidate();
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -53,14 +61,22 @@ namespace TicTacToe
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
 
-            Color fill = Selected ? Accent : (hover ? Theme.SurfaceHover : Theme.Surface);
-            if (Selected && hover) fill = ControlPaint.Light(Accent, 0.4f);
+            Color accent = Theme.Get(Accent);
+            Color fill = Selected ? accent : (hover ? Theme.SurfaceHover : Theme.Surface);
+            if (Selected && hover) fill = ControlPaint.Light(accent, 0.4f);
             Color text = Selected ? Theme.Back : Theme.Text;
+            Color borderColor = Focused || hover ? Theme.Text : accent;
+            if (!Enabled) // a disabled button is drawn faded
+            {
+                fill = Theme.Surface;
+                text = Color.FromArgb(90, Theme.Muted);
+                borderColor = Color.FromArgb(70, Theme.Border);
+            }
 
             RectangleF r = new RectangleF(2, 2, Width - 5, Height - 5);
             using (GraphicsPath path = Theme.RoundRect(r, 12))
             using (Brush fillBrush = new SolidBrush(fill))
-            using (Pen border = new Pen(Focused || hover ? Theme.Text : Accent, 2))
+            using (Pen border = new Pen(borderColor, 2))
             using (Brush textBrush = new SolidBrush(text))
             using (StringFormat center = new StringFormat())
             {
@@ -124,25 +140,42 @@ namespace TicTacToe
         }
     }
 
-    // The 3x3 board: draws the cells and tells the form which cell was clicked
+    // The board (3x3, 4x4 or 5x5): draws the cells and tells the form which cell was clicked
     public class BoardControl : Control
     {
         // Everything is drawn in a 500 x 500 "design" board and then scaled
         // to the real size of the control, so the board can grow with the window
-        private const int CellSize = 160;
+        public const int DesignSize = 500;
         private const int Gap = 10;
-        public const int DesignSize = CellSize * 3 + Gap * 2;
 
         private float DrawScale
         {
             get { return Math.Max(0.01f, Math.Min(Width, Height) / (float)DesignSize); }
         }
 
+        // Cells per side, taken from the game
+        private int N
+        {
+            get { return Game == null ? 3 : Game.Size; }
+        }
+
+        // Size of one cell: 160 on 3x3, smaller on bigger boards
+        private float CellSize
+        {
+            get { return (DesignSize - Gap * (N - 1)) / (float)N; }
+        }
+
+        // Drawing sizes (corners, symbol width...) were made for a 160 cell; this scales them
+        private float CellScale
+        {
+            get { return CellSize / 160f; }
+        }
+
         public GameLogic Game;
         public bool CanPlay;             // false while the AI is thinking
         public event Action<int> CellClicked;
 
-        private float[] progress = new float[9]; // how much of each symbol is drawn (0..1)
+        private float[] progress = new float[25]; // how much of each symbol is drawn (0..1), up to 5x5
         private float lineProgress;
         private int hoverCell = -1;
         private int hintCell = -1;
@@ -155,6 +188,7 @@ namespace TicTacToe
         private float bannerProgress;     // 0..1
         private string bannerTitle = "", bannerName = "", bannerNote = "";
         private Color bannerColor = Theme.Gold;
+        public string ContinueText = "Click the board or press N for the next round";
 
         private List<Confetti> confetti = new List<Confetti>();
         private Random random = new Random();
@@ -180,12 +214,31 @@ namespace TicTacToe
         // true when the result banner is fully visible (the player can click to continue)
         public bool ResultReady
         {
-            get { return showBanner && bannerProgress >= 1; }
+            get
+            {
+                if (Game == null || !Game.IsOver) return false;
+                return !showBanner || bannerProgress >= 1;
+            }
+        }
+
+        // Shows the finished board at once, without the result banner (used after a replay)
+        public void ShowFinalState()
+        {
+            animation.Stop();
+            Array.Clear(progress, 0, progress.Length);
+            for (int i = 0; i < Game.Board.Length; i++)
+            {
+                progress[i] = Game.Board[i] == GameLogic.Empty ? 0 : 1;
+            }
+            lineProgress = 1;
+            showBanner = false;
+            confetti.Clear();
+            Invalidate();
         }
 
         public void ResetBoard()
         {
-            Array.Clear(progress, 0, 9);
+            Array.Clear(progress, 0, progress.Length);
             lineProgress = 0;
             hoverCell = -1;
             hintCell = -1;
@@ -198,7 +251,7 @@ namespace TicTacToe
         // After Undo: cells that became empty must be drawn again from zero
         public void SyncWithGame()
         {
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < Game.Board.Length; i++)
             {
                 if (Game.Board[i] == GameLogic.Empty) progress[i] = 0;
             }
@@ -235,20 +288,23 @@ namespace TicTacToe
             Invalidate();
         }
 
-        private Rectangle CellRectangle(int index)
+        // Position of a cell in design coordinates (the 1D index is turned into row and column)
+        private RectangleF CellRectangle(int index)
         {
-            int column = index % 3;
-            int row = index / 3;
-            return new Rectangle(column * (CellSize + Gap), row * (CellSize + Gap), CellSize, CellSize);
+            int column = index % N;
+            int row = index / N;
+            float size = CellSize;
+            return new RectangleF(column * (size + Gap), row * (size + Gap), size, size);
         }
 
         // p is a mouse position in real pixels
         private int CellAt(Point p)
         {
-            p = new Point((int)(p.X / DrawScale), (int)(p.Y / DrawScale)); // to design coordinates
-            for (int i = 0; i < 9; i++)
+            if (Game == null) return -1;
+            PointF design = new PointF(p.X / DrawScale, p.Y / DrawScale); // to design coordinates
+            for (int i = 0; i < Game.Board.Length; i++)
             {
-                if (CellRectangle(i).Contains(p)) return i;
+                if (CellRectangle(i).Contains(design)) return i;
             }
             return -1;
         }
@@ -289,7 +345,7 @@ namespace TicTacToe
         private void Animation_Tick(object sender, EventArgs e)
         {
             bool busy = false;
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < Game.Board.Length; i++)
             {
                 if (Game.Board[i] != GameLogic.Empty && progress[i] < 1)
                 {
@@ -361,7 +417,7 @@ namespace TicTacToe
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.ScaleTransform(DrawScale, DrawScale); // from now on we draw in design coordinates
 
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < Game.Board.Length; i++)
             {
                 DrawCell(g, i);
             }
@@ -432,7 +488,7 @@ namespace TicTacToe
                 g.DrawString(bannerTitle, titleFont, titleBrush, new RectangleF(r.X, r.Y + 14 * scale, r.Width, 32), center);
                 g.DrawString(bannerName, nameFont, nameBrush, new RectangleF(r.X, r.Y + 46 * scale, r.Width, 72 * scale), center);
                 g.DrawString(bannerNote, noteFont, noteBrush, new RectangleF(r.X, r.Y + 124 * scale, r.Width, 30), center);
-                g.DrawString("Click the board or press N for the next round", noteFont, hintBrush,
+                g.DrawString(ContinueText, noteFont, hintBrush,
                              new RectangleF(r.X, r.Y + 160 * scale, r.Width, 30), center);
             }
         }
@@ -451,14 +507,15 @@ namespace TicTacToe
 
         private void DrawCell(Graphics g, int i)
         {
-            Rectangle cell = CellRectangle(i);
+            RectangleF cell = CellRectangle(i);
             char symbol = Game.Board[i];
             bool hint = i == hintCell;
+            float k = CellScale; // smaller cells get thinner lines and smaller corners
 
             Color borderColor = hint ? Theme.Gold : Theme.Border;
             if (symbol != GameLogic.Empty) borderColor = Color.FromArgb(150, Theme.SymbolColor(symbol));
 
-            using (GraphicsPath path = Theme.RoundRect(new RectangleF(cell.X + 2, cell.Y + 2, cell.Width - 5, cell.Height - 5), 18))
+            using (GraphicsPath path = Theme.RoundRect(new RectangleF(cell.X + 2, cell.Y + 2, cell.Width - 5, cell.Height - 5), 18 * k))
             using (Brush fill = new SolidBrush(i == hoverCell ? Theme.SurfaceHover : Theme.Surface))
             using (Pen border = new Pen(borderColor, hint ? 4 : 2))
             {
@@ -466,36 +523,40 @@ namespace TicTacToe
                 g.DrawPath(border, path);
             }
 
-            RectangleF inside = new RectangleF(cell.X + 46, cell.Y + 46, cell.Width - 92, cell.Height - 92);
+            float margin = 46 * k;
+            RectangleF inside = new RectangleF(cell.X + margin, cell.Y + margin, cell.Width - 2 * margin, cell.Height - 2 * margin);
             if (symbol != GameLogic.Empty)
             {
                 bool dim = Game.IsOver && !IsInWinningLine(i);
                 Color color = Theme.SymbolColor(symbol);
-                Theme.DrawSymbol(g, symbol, inside, 13, progress[i], dim ? Color.FromArgb(90, color) : color);
+                Theme.DrawSymbol(g, symbol, inside, 13 * k, progress[i], dim ? Color.FromArgb(90, color) : color, 4 * k);
             }
             else if (hint || i == hoverCell)
             {
-                Theme.DrawSymbol(g, Game.Turn, inside, 13, 1, Color.FromArgb(60, Theme.SymbolColor(Game.Turn)));
+                Theme.DrawSymbol(g, Game.Turn, inside, 13 * k, 1, Color.FromArgb(60, Theme.SymbolColor(Game.Turn)), 4 * k);
             }
         }
 
         private bool IsInWinningLine(int index)
         {
             if (Game.WinningLine < 0) return false;
-            for (int k = 0; k < 3; k++)
+            foreach (int cell in Game.Lines[Game.WinningLine])
             {
-                if (Game.Lines[Game.WinningLine, k] == index) return true;
+                if (cell == index) return true;
             }
             return false;
         }
 
         private void DrawWinningLine(Graphics g)
         {
-            Rectangle a = CellRectangle(Game.Lines[Game.WinningLine, 0]);
-            Rectangle b = CellRectangle(Game.Lines[Game.WinningLine, 2]);
-            float x1 = a.X + CellSize / 2f, y1 = a.Y + CellSize / 2f;
-            float x2 = b.X + CellSize / 2f, y2 = b.Y + CellSize / 2f;
-            float dx = (x2 - x1) * 0.15f, dy = (y2 - y1) * 0.15f;
+            int[] line = Game.Lines[Game.WinningLine];
+            RectangleF a = CellRectangle(line[0]);
+            RectangleF b = CellRectangle(line[line.Length - 1]);
+            float half = CellSize / 2f;
+            float x1 = a.X + half, y1 = a.Y + half;
+            float x2 = b.X + half, y2 = b.Y + half;
+            float extra = 0.3f / (line.Length - 1); // the line sticks out a little at both ends
+            float dx = (x2 - x1) * extra, dy = (y2 - y1) * extra;
             x1 -= dx; y1 -= dy; x2 += dx; y2 += dy;
 
             float endX = x1 + (x2 - x1) * lineProgress, endY = y1 + (y2 - y1) * lineProgress;

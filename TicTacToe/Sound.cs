@@ -16,6 +16,7 @@ namespace TicTacToe
 
         // Each sound: volume, then pairs of (frequency in Hz, length in ms)
         public static readonly SoundPlayer Click    = Make(0.20, 1200, 30);
+        public static readonly SoundPlayer Tick     = Make(0.25, 1500, 25);
         public static readonly SoundPlayer PlaceX   = Make(0.35, 784, 55, 1047, 75);
         public static readonly SoundPlayer PlaceO   = Make(0.35, 523, 55, 392, 85);
         public static readonly SoundPlayer Error    = Make(0.40, 196, 90, 147, 130);

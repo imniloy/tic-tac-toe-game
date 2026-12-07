@@ -6,9 +6,51 @@ using System.IO;
 
 namespace TicTacToe
 {
+    // The meaning of a text color. A label remembers its role (not the color),
+    // so it can get the right color again when the theme changes.
+    public enum ColorRole { Text, Muted, X, O, Gold, Danger, Border }
+
     // Colors, fonts and drawing helpers used by the whole game
     public static class Theme
     {
+        // ---------- Color themes ----------
+
+        public static readonly string[] Names = { "Neon", "Synthwave", "Daylight" };
+        public static int Current;
+
+        // One row per theme. Order of the colors:
+        // Back, Surface, SurfaceHover, Border, Text, Muted, X, O, Gold, Danger
+        private static readonly int[,] Palettes =
+        {
+            { 0x09111B, 0x13202E, 0x1E3144, 0x31485E, 0xECF4F8, 0x8FA6B8, 0x4FF7BE, 0xFF8C4A, 0xFFD55E, 0xFF5468 },
+            { 0x160C26, 0x26163E, 0x382158, 0x563A80, 0xF5ECFF, 0xAA96C8, 0x00E5FF, 0xFF40A0, 0xFFC850, 0xFF5A5A },
+            { 0xEEF2F7, 0xFFFFFF, 0xE2EAF4, 0xB4C0D0, 0x18202C, 0x5A6878, 0x009688, 0xE65C1E, 0xB07D00, 0xD62839 }
+        };
+
+        // Changes all theme colors. Controls must be repainted afterwards.
+        public static void Apply(int index)
+        {
+            if (index < 0 || index >= Names.Length) index = 0; // bad value: use the first theme
+            Current = index;
+            Back = FromHex(Palettes[index, 0]);
+            Surface = FromHex(Palettes[index, 1]);
+            SurfaceHover = FromHex(Palettes[index, 2]);
+            Border = FromHex(Palettes[index, 3]);
+            Text = FromHex(Palettes[index, 4]);
+            Muted = FromHex(Palettes[index, 5]);
+            XColor = FromHex(Palettes[index, 6]);
+            OColor = FromHex(Palettes[index, 7]);
+            Gold = FromHex(Palettes[index, 8]);
+            Danger = FromHex(Palettes[index, 9]);
+        }
+
+        private static Color FromHex(int rgb)
+        {
+            return Color.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+        }
+
+        // ---------- Current colors ----------
+
         public static Color Back = Color.FromArgb(9, 17, 27);
         public static Color Surface = Color.FromArgb(19, 32, 46);
         public static Color SurfaceHover = Color.FromArgb(30, 49, 68);
@@ -18,6 +60,26 @@ namespace TicTacToe
         public static Color XColor = Color.FromArgb(79, 247, 190);  // mint
         public static Color OColor = Color.FromArgb(255, 140, 74);  // orange
         public static Color Gold = Color.FromArgb(255, 213, 94);
+        public static Color Danger = Color.FromArgb(255, 84, 104);
+
+        public static Color Get(ColorRole role)
+        {
+            switch (role)
+            {
+                case ColorRole.Muted: return Muted;
+                case ColorRole.X: return XColor;
+                case ColorRole.O: return OColor;
+                case ColorRole.Gold: return Gold;
+                case ColorRole.Danger: return Danger;
+                case ColorRole.Border: return Border;
+                default: return Text;
+            }
+        }
+
+        public static ColorRole SymbolRole(char symbol)
+        {
+            return symbol == GameLogic.X ? ColorRole.X : ColorRole.O;
+        }
 
         // The collections must stay in memory while the fonts are used
         private static PrivateFontCollection titleFonts = new PrivateFontCollection();
@@ -73,12 +135,14 @@ namespace TicTacToe
         }
 
         // Draws X or O inside the rectangle. part = how much is drawn (0..1)
-        public static void DrawSymbol(Graphics g, char symbol, RectangleF r, float width, float part, Color color)
+        // glowStep = how much wider each glow line is (smaller cells use a smaller glow)
+        public static void DrawSymbol(Graphics g, char symbol, RectangleF r, float width, float part, Color color,
+                                      float glowStep = 4)
         {
             // Neon effect: several wide transparent lines, then the bright line
             for (int i = 8; i >= 1; i--)
             {
-                DrawSymbolLine(g, symbol, r, width + i * 4, part, Color.FromArgb(color.A / 28, color));
+                DrawSymbolLine(g, symbol, r, width + i * glowStep, part, Color.FromArgb(color.A / 28, color));
             }
             DrawSymbolLine(g, symbol, r, width, part, color);
         }

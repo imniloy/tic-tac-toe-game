@@ -5,61 +5,153 @@ namespace TicTacToe
 {
     public enum Difficulty { Easy, Medium, Hard }
 
-    // Rules of the game and the AI. There is no drawing code here.
-    public class GameLogic
+    // Rules of the game. There is no drawing code here. The AI is in GameAI.cs.
+    public partial class GameLogic
     {
         public const char X = 'X';
         public const char O = 'O';
         public const char Empty = ' ';
 
-        // The board is a one-dimensional array of 9 cells:
-        //   0 | 1 | 2
-        //   3 | 4 | 5
-        //   6 | 7 | 8
-        public char[] Board = new char[9];
+        public int Size = 3;       // 3, 4 or 5 cells per side
+        public int WinLength = 3;  // marks in a row needed to win = the board size (3, 4 or 5)
 
-        // All 8 winning lines (3 rows, 3 columns, 2 diagonals)
-        public int[,] Lines =
-        {
-            { 0, 1, 2 }, { 3, 4, 5 }, { 6, 7, 8 },
-            { 0, 3, 6 }, { 1, 4, 7 }, { 2, 5, 8 },
-            { 0, 4, 8 }, { 2, 4, 6 }
-        };
+        // The board is a one-dimensional array. Cell number = row * Size + column.
+        // For 3x3:   0 | 1 | 2
+        //            3 | 4 | 5
+        //            6 | 7 | 8
+        public char[] Board;
+
+        // All winning lines; each line is an array of cell numbers (made in GenerateLines)
+        public List<int[]> Lines = new List<int[]>();
 
         public char Turn;            // whose turn it is: X or O
         public char Winner;          // X, O or Empty
-        public int WinningLine = -1; // number of the line, -1 = no winner
+        public int WinningLine = -1; // index in Lines, -1 = no winner
         public bool IsOver;
 
-        // History of moves (a stack: the last move is on top), used by Undo
-        public Stack<int> Moves = new Stack<int>();
+        // Undo / Redo: two stacks of cell numbers (the last move is on top)
+        private Stack<int> undoStack = new Stack<int>();
+        private Stack<int> redoStack = new Stack<int>();
+
+        // All moves of the current round in order, used by the replay
+        public List<int> MoveHistory = new List<int>();
+        public char FirstSymbol = X; // who started the current round
 
         private Random random = new Random();
+
+        public GameLogic()
+        {
+            SetBoardSize(3);
+        }
+
+        public bool CanUndo { get { return undoStack.Count > 0; } }
+        public bool CanRedo { get { return redoStack.Count > 0; } }
+
+        // Makes a new empty board of the given size (3, 4 or 5)
+        public void SetBoardSize(int size)
+        {
+            if (size < 3 || size > 5) size = 3; // invalid size: use 3x3
+            Size = size;
+            WinLength = size;                   // a full row, column or diagonal is needed
+            Board = new char[size * size];
+            GenerateLines();
+            PrepareAiData(); // for the AI (GameAI.cs)
+            NewRound(X);
+        }
+
+        // Finds every row of WinLength cells: horizontal, vertical and both diagonals
+        private void GenerateLines()
+        {
+            Lines.Clear();
+            int[] rowStep = { 0, 1, 1, 1 };   // right, down, down-right, down-left
+            int[] colStep = { 1, 0, 1, -1 };
+
+            for (int row = 0; row < Size; row++)
+            {
+                for (int col = 0; col < Size; col++)
+                {
+                    for (int d = 0; d < 4; d++)
+                    {
+                        // where would the line end? It must stay on the board.
+                        int endRow = row + rowStep[d] * (WinLength - 1);
+                        int endCol = col + colStep[d] * (WinLength - 1);
+                        if (endRow < 0 || endRow >= Size || endCol < 0 || endCol >= Size) continue;
+
+                        int[] line = new int[WinLength];
+                        for (int k = 0; k < WinLength; k++)
+                        {
+                            line[k] = (row + rowStep[d] * k) * Size + (col + colStep[d] * k);
+                        }
+                        Lines.Add(line);
+                    }
+                }
+            }
+        }
 
         // Clears the board
         public void NewRound(char firstSymbol)
         {
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < Board.Length; i++)
             {
                 Board[i] = Empty;
             }
-            Moves.Clear();
+            undoStack.Clear();
+            redoStack.Clear();
+            MoveHistory.Clear();
+            FirstSymbol = firstSymbol;
             Turn = firstSymbol;
             Winner = Empty;
             WinningLine = -1;
             IsOver = false;
         }
 
-        // Makes a move. Returns false if the move is not allowed.
+        // A new move by a player. Returns false if the move is not allowed.
         public bool PlaceMark(int index)
         {
-            if (IsOver || index < 0 || index > 8 || Board[index] != Empty)
+            if (!ApplyMove(index)) return false;
+            undoStack.Push(index);
+            redoStack.Clear(); // a new move makes the old "future" invalid
+            MoveHistory.Add(index);
+            return true;
+        }
+
+        // Takes back the last move and keeps it on the redo stack
+        public bool Undo()
+        {
+            if (undoStack.Count == 0) return false;
+
+            int index = undoStack.Pop();
+            redoStack.Push(index);
+            MoveHistory.RemoveAt(MoveHistory.Count - 1);
+            Turn = Board[index];   // the player who made that move plays again
+            Board[index] = Empty;
+            Winner = Empty;
+            WinningLine = -1;
+            IsOver = false;
+            return true;
+        }
+
+        // Plays again the move that was undone last
+        public bool Redo()
+        {
+            if (redoStack.Count == 0) return false;
+
+            int index = redoStack.Pop();
+            if (!ApplyMove(index)) return false;
+            undoStack.Push(index);
+            MoveHistory.Add(index);
+            return true;
+        }
+
+        // Puts the current player's mark on the board and checks the result
+        private bool ApplyMove(int index)
+        {
+            if (IsOver || index < 0 || index >= Board.Length || Board[index] != Empty)
             {
                 return false;
             }
 
             Board[index] = Turn;
-            Moves.Push(index);
             WinningLine = FindWinningLine(Turn);
             if (WinningLine >= 0)
             {
@@ -77,116 +169,49 @@ namespace TicTacToe
             return true;
         }
 
-        // Takes back the last move. Returns false if there is nothing to undo.
-        public bool Undo()
-        {
-            if (Moves.Count == 0) return false;
-
-            int index = Moves.Pop();
-            Turn = Board[index];   // the player who made that move plays again
-            Board[index] = Empty;
-            Winner = Empty;
-            WinningLine = -1;
-            IsOver = false;
-            return true;
-        }
-
         public static char Other(char symbol)
         {
             return symbol == X ? O : X;
         }
 
-        // Returns the number of the winning line, or -1 if there is none
+        // Returns the index of a full line of this symbol, or -1 if there is none
         public int FindWinningLine(char symbol)
         {
-            for (int i = 0; i < Lines.GetLength(0); i++)
+            for (int i = 0; i < Lines.Count; i++)
             {
-                if (Board[Lines[i, 0]] == symbol &&
-                    Board[Lines[i, 1]] == symbol &&
-                    Board[Lines[i, 2]] == symbol)
-                {
-                    return i;
-                }
+                if (IsLineFull(Lines[i], symbol)) return i;
             }
             return -1;
         }
 
+        // True if every cell of the line has this symbol
+        private bool IsLineFull(int[] line, char symbol)
+        {
+            foreach (int cell in line)
+            {
+                if (Board[cell] != symbol) return false;
+            }
+            return true;
+        }
+
         public bool IsBoardFull()
         {
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < Board.Length; i++)
             {
                 if (Board[i] == Empty) return false;
             }
             return true;
         }
 
-        // ---------- AI ----------
-
-        // Easy: random. Medium: half random, half smart. Hard: always the best move.
-        public int ChooseAiMove(Difficulty difficulty)
-        {
-            if (difficulty == Difficulty.Easy) return RandomMove();
-            if (difficulty == Difficulty.Medium && random.Next(2) == 0) return RandomMove();
-            return BestMove();
-        }
-
-        // Chooses a random empty cell
+        // Chooses a random empty cell (Easy AI and the turn timer use it)
         public int RandomMove()
         {
             int index;
             do
             {
-                index = random.Next(9); // random number 0..8
+                index = random.Next(Board.Length);
             } while (Board[index] != Empty);
             return index;
-        }
-
-        // Tries every empty cell and returns the best one for the current turn
-        public int BestMove()
-        {
-            char me = Turn;
-            int bestScore = int.MinValue;
-            List<int> bestMoves = new List<int>();
-
-            for (int i = 0; i < 9; i++)
-            {
-                if (Board[i] != Empty) continue;
-
-                Board[i] = me;                              // try the move
-                int score = Minimax(me, Other(me), 1);
-                Board[i] = Empty;                           // undo it
-
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    bestMoves.Clear();
-                }
-                if (score == bestScore) bestMoves.Add(i);
-            }
-            return bestMoves[random.Next(bestMoves.Count)];
-        }
-
-        // Minimax algorithm (recursion): plays all possible moves to the end.
-        // Positive score = "me" wins, negative = "me" loses, 0 = draw.
-        private int Minimax(char me, char turn, int depth)
-        {
-            if (FindWinningLine(me) >= 0) return 10 - depth;
-            if (FindWinningLine(Other(me)) >= 0) return depth - 10;
-            if (IsBoardFull()) return 0;
-
-            bool myTurn = turn == me;
-            int best = myTurn ? -100 : 100;
-            for (int i = 0; i < 9; i++)
-            {
-                if (Board[i] != Empty) continue;
-
-                Board[i] = turn;
-                int score = Minimax(me, Other(turn), depth + 1);
-                Board[i] = Empty;
-
-                best = myTurn ? Math.Max(best, score) : Math.Min(best, score);
-            }
-            return best;
         }
     }
 }
